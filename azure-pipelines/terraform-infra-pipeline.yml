@@ -1,0 +1,84 @@
+trigger:
+
+        - task: AzureCLI@2
+          displayName: Terraform Init & Plan
+          inputs:
+            azureSubscription: 'azure-service-connection'
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+
+              cd terraform
+
+              terraform init
+
+              terraform workspace select ${{ parameters.environment }} || terraform workspace new ${{ parameters.environment }}
+
+              terraform validate
+
+              terraform fmt -check
+
+              terraform plan \
+                -var-file=environments/${{ parameters.environment }}/terraform.tfvars \
+                -out=tfplan
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            PathtoPublish: terraform/tfplan
+            ArtifactName: terraform-plan
+
+# =====================================
+# APPLY
+# =====================================
+
+- stage: TerraformApply
+  displayName: Terraform Apply
+
+  dependsOn: TerraformPlan
+
+  condition: succeeded()
+
+  jobs:
+
+    - deployment: ApplyInfra
+
+      displayName: Apply Infrastructure
+
+      environment: ${{ parameters.environment }}
+
+      strategy:
+
+        runOnce:
+
+          deploy:
+
+            steps:
+
+              - checkout: self
+
+              - task: TerraformInstaller@1
+                inputs:
+                  terraformVersion: latest
+
+              - task: DownloadBuildArtifacts@1
+                inputs:
+                  buildType: current
+                  downloadType: single
+                  artifactName: terraform-plan
+                  downloadPath: $(System.ArtifactsDirectory)
+
+              - task: AzureCLI@2
+                displayName: Terraform Apply
+                inputs:
+                  azureSubscription: 'azure-service-connection'
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+
+                    cd terraform
+
+                    terraform init
+
+                    terraform workspace select ${{ parameters.environment }}
+
+                    terraform apply -auto-approve
